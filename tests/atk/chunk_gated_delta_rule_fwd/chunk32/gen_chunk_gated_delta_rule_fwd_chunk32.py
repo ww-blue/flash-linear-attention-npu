@@ -338,6 +338,8 @@ def slim_specs() -> list[dict]:
         ('BNSD', 1, 4, 4, 64, 'none', '', False, False, False, False, 'mix', 'g_mix'),
         ('BNSD', 1, 4, 4, 8192, 'none', '', False, False, False, False, 'normal', 'cap_t8192'),
         ('NTD', 1, 2, 8, 8000, 'fp32', '3000,5000', True, True, False, False, 'normal', 'cap_varlen'),
+        ('BSND', 1, 2, 8, 256, 'none', '', True, False, True, True, 'normal', 'bsnd_gva_state_exports'),
+        ('BSND', 1, 2, 8, 256, 'none', '', True, True, True, True, 'normal', 'bsnd_gva_v_first_state_exports'),
     ]
     specs = []
     for index, row in enumerate(rows):
