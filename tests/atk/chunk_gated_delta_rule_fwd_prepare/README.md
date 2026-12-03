@@ -8,7 +8,7 @@
 
 - 布局 BNSD：`q/k=[B,HK,T,K]`，`v=[B,HV,T,V]`，`g/beta=[B,HV,T]`。
 - `K=128`，`V∈{128,256}`，`chunk_size=64`。
-- `HV % HK == 0` 且 `HV/HK ∈ {1,2,3,4}`。任务按 HV 计数，K 头按 `hk = hv / (HV/HK)` 复用。
+- `HV % HK == 0` 且 `1 ≤ HV/HK ≤ 16`。任务按 HV 计数，K 头按 `hk = hv / (HV/HK)` 复用。
 - `q/k/v` 仅 `BFLOAT16`（tiling 拒 fp16，不进 JSON）。`g/beta` 以及 fused gate 的 `a_log`/`dt_bias` 为 `FLOAT` 或 `BFLOAT16`，且必须同列：g 与 beta 同 dtype；`use_gate=True` 时 a_log/dt_bias 也必须与 g 同 dtype。不测 fp16，也不测 g/beta 拆开。
 - `use_exp2`、`use_gate_in_kernel` 支持 True/False。`use_gate=True` 时 executor 生成 `a_log` / `dt_bias`（`[HV]`，dtype 与 g 一致），`g` 为 raw dt logits。
 - `use_qk_l2norm_in_kernel`、`use_beta_sigmoid_in_kernel`、`allow_neg_eigval` 支持 True/False；`allow_neg_eigval=True` 要求 sigmoid。
@@ -19,6 +19,8 @@
 - 精度 JSON 含 packed varlen；性能 JSON 只取定长 `T>=256` 且 `l2_sig1_neg1` 的前 6 条，不把变长和其它 flag 算进基线。
 
 非法组合由 host 直接拒绝，不进精度 JSON：`allow_neg_eigval=True` 且 sigmoid=False；`dt_bias` 无 `a_log`。
+
+使用 `python tests/atk/chunk_gated_delta_rule_fwd_prepare/scripts/check_aclnn_contract.py --device 0` 验证这两种非法组合及 `chunk_size=32`。脚本检查 ACLNN 首段返回 `161002`、结构化诊断和执行器状态。
 
 ## 中型精度矩阵
 
