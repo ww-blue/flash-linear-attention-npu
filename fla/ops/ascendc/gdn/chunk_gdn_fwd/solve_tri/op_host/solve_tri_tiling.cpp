@@ -2,6 +2,7 @@
  * Copyright (c) 2025 Tianjin University, Ltd.
  * BSD 3-Clause License.
  */
+#include "../op_kernel/solve_tri_tiling_key.h"
 #include "op_common/log/log.h"
  #include "solve_tri_tiling.h"
  #include "register/op_impl_registry.h"
@@ -399,7 +400,7 @@ static ge::graphStatus ValidateVarlenMetadata(gert::TilingContext *context, int6
              tilingKey = 64;
          }
      }
-     context->SetTilingKey(tilingKey);
+     context->SetTilingKey(GET_TPL_TILING_KEY(tilingKey));
      tiling.SaveToBuffer(context->GetRawTilingData()->GetData(),
                          context->GetRawTilingData()->GetCapacity());
      context->GetRawTilingData()->SetDataSize(tiling.GetDataSize());

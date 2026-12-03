@@ -3,6 +3,8 @@
  * BSD 3-Clause License.
  */
 #include "kernel_operator.h"
+#include "solve_tri_tiling_key.h"
+#include <type_traits>
 
 #ifndef CATLASS_ARCH
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
@@ -27,88 +29,48 @@
 
 using namespace AscendC;
 
-#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
+template <uint64_t CHUNK_SIZE>
 __global__ __aicore__ void solve_tri(GM_ADDR x, GM_ADDR cu_seqlens, GM_ADDR chunk_indices, GM_ADDR x_out,
-                                     GM_ADDR workspace, GM_ADDR tiling)
-{
-    // tilingKey = chunkSize ∈ {16,32,64,128}
-    // TILING_KEY_IS / KERNEL_TASK_TYPE 必须使用整型字面量，不能传 constexpr 变量
-    if (TILING_KEY_IS(64)) {
-        KERNEL_TASK_TYPE(64, KERNEL_TYPE_MIX_AIC_1_2);
-        GET_TILING_DATA(tilingData, tiling);
-        SolveTri64<DTYPE_X, DTYPE_X> op;
-        op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
-        op.Process();
-    } else if (TILING_KEY_IS(128)) {
-        KERNEL_TASK_TYPE(128, KERNEL_TYPE_MIX_AIC_1_2);
-        GET_TILING_DATA(tilingData, tiling);
-        SolveTri128<DTYPE_X, DTYPE_X> op;
-        op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
-        op.Process();
-    } else if (TILING_KEY_IS(16)) {
-        KERNEL_TASK_TYPE(16, KERNEL_TYPE_MIX_AIC_1_2);
-        GET_TILING_DATA(tilingData, tiling);
-        SolveTri16<DTYPE_X, DTYPE_X> op;
-        op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
-        op.Process();
-    } else if (TILING_KEY_IS(32)) {
-        KERNEL_TASK_TYPE(32, KERNEL_TYPE_MIX_AIC_1_2);
-        GET_TILING_DATA(tilingData, tiling);
-        SolveTri32<DTYPE_X, DTYPE_X> op;
-        op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
-        op.Process();
-    }
-}
-#else
-extern "C" __global__ __aicore__ void solve_tri(GM_ADDR x, GM_ADDR cu_seqlens, GM_ADDR chunk_indices, GM_ADDR x_out,
-                                                GM_ADDR workspace, GM_ADDR tiling)
+                                    GM_ADDR workspace, GM_ADDR tiling)
 {
     GET_TILING_DATA(tilingData, tiling);
-    // tilingKey = chunkSize；兼容旧 key=1
-    if (TILING_KEY_IS(1) || TILING_KEY_IS(16) || TILING_KEY_IS(32) || TILING_KEY_IS(64) || TILING_KEY_IS(128)) {
-        if (TILING_KEY_IS(1)) {
-            KERNEL_TASK_TYPE(1, KERNEL_TYPE_MIX_AIC_1_2);
-        } else if (TILING_KEY_IS(16)) {
-            KERNEL_TASK_TYPE(16, KERNEL_TYPE_MIX_AIC_1_2);
-        } else if (TILING_KEY_IS(32)) {
-            KERNEL_TASK_TYPE(32, KERNEL_TYPE_MIX_AIC_1_2);
-        } else if (TILING_KEY_IS(64)) {
-            KERNEL_TASK_TYPE(64, KERNEL_TYPE_MIX_AIC_1_2);
-        } else {
-            KERNEL_TASK_TYPE(128, KERNEL_TYPE_MIX_AIC_1_2);
+#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)
+    using Kernel = std::conditional_t<CHUNK_SIZE == 16, SolveTri16<DTYPE_X, DTYPE_X>,
+                   std::conditional_t<CHUNK_SIZE == 32, SolveTri32<DTYPE_X, DTYPE_X>,
+                   std::conditional_t<CHUNK_SIZE == 64, SolveTri64<DTYPE_X, DTYPE_X>,
+                                      SolveTri128<DTYPE_X, DTYPE_X>>>>;
+    Kernel op;
+    op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
+    op.Process();
+#else
+    if (tilingData.matrixSize == 64) {
+        if ASCEND_IS_AIC {
+            NsSolveTri::SolveTriCubeFp32<DTYPE_X> op;
+            op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
+            op.Process();
         }
-
-        if (tilingData.matrixSize == 64) {
-            if ASCEND_IS_AIC {
-                NsSolveTri::SolveTriCubeFp32<DTYPE_X> op;
-                op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
-                op.Process();
-            }
-            if ASCEND_IS_AIV {
-                NsSolveTri::SolveTriVectorFp32<DTYPE_X> op;
-                op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
-                op.Process();
-            }
-            // Cross-core users and their local resources have finished.
-            PipeBarrier<PIPE_ALL>();
-            set_ffts_base_addr(0);
-        } else {
-            if ASCEND_IS_AIV {
-                if (tilingData.matrixSize == 16) {
-                    NsSolveTri::SolveTriVectorFullFp32<DTYPE_X, 16> op;
-                    op.Init(x, cu_seqlens, chunk_indices, x_out, &tilingData);
-                    op.Process();
-                } else if (tilingData.matrixSize == 32) {
-                    NsSolveTri::SolveTriVectorFullFp32<DTYPE_X, 32> op;
-                    op.Init(x, cu_seqlens, chunk_indices, x_out, &tilingData);
-                    op.Process();
-                } else if (tilingData.matrixSize == 128) {
-                    NsSolveTri::SolveTriVectorFullFp32<DTYPE_X, 128> op;
-                    op.Init(x, cu_seqlens, chunk_indices, x_out, &tilingData);
-                    op.Process();
-                }
-            }
+        if ASCEND_IS_AIV {
+            NsSolveTri::SolveTriVectorFp32<DTYPE_X> op;
+            op.Init(x, cu_seqlens, chunk_indices, x_out, workspace, &tilingData);
+            op.Process();
+        }
+        // Cross-core users and their local resources have finished.
+        PipeBarrier<PIPE_ALL>();
+        set_ffts_base_addr(0);
+    } else if ASCEND_IS_AIV {
+        if (tilingData.matrixSize == 16) {
+            NsSolveTri::SolveTriVectorFullFp32<DTYPE_X, 16> op;
+            op.Init(x, cu_seqlens, chunk_indices, x_out, &tilingData);
+            op.Process();
+        } else if (tilingData.matrixSize == 32) {
+            NsSolveTri::SolveTriVectorFullFp32<DTYPE_X, 32> op;
+            op.Init(x, cu_seqlens, chunk_indices, x_out, &tilingData);
+            op.Process();
+        } else if (tilingData.matrixSize == 128) {
+            NsSolveTri::SolveTriVectorFullFp32<DTYPE_X, 128> op;
+            op.Init(x, cu_seqlens, chunk_indices, x_out, &tilingData);
+            op.Process();
         }
     }
-}
 #endif
+}
