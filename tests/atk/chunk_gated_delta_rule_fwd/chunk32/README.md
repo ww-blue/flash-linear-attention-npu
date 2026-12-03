@@ -45,3 +45,19 @@ atk node --name npu_dut --backend npu --devices 0 \
 ```
 
 确定性把 `--task` 换成 `accuracy_dc`，用例换成 `atk_chunk_gated_delta_rule_fwd_chunk32_dc.json`，并加 `--dc_loop_nums 50`。内存检测在同一执行器外面包 `mssanitizer`，用例用 `atk_chunk_gated_delta_rule_fwd_chunk32_mss.json`。
+
+### Ascend 950 上的 L1 Potential WAW
+
+在 issue #1320 的长序列用例中，带调试行号的内核将两组告警定位到
+`CopyStatePanels` 和 `CopyHalfNz` 的 MTE3 搬运。两组地址对应
+[`chunk_gated_delta_rule_fwd_32.h`](../../../../fla/ops/ascendc/gdn/chunk_gdn_fwd/chunk_gated_delta_rule_fwd/op_kernel/internal/arch35/chunk_gated_delta_rule_fwd_chunk32/chunk_gated_delta_rule_fwd_32.h)
+中的跨 chunk L1 复用。此处的发布和回收使用 AIC/AIV 跨核事件。
+
+| L1 缓冲区 | AIV 间的地址分工 | 同一地址再次写入前的依赖 |
+| --- | --- | --- |
+| `l1H_`，偏移 `0x00000` | 一个 panel 跨 `0x1000` 字节，每个 AIV 写其中连续且互不重叠的 `0x800` 字节。 | MTE3 用 `kFlagH0`、`kFlagH` 分别发布前、后四个 panel。AIC 在 MTE1 等待两个 AIV 的相应事件，把状态搬到 L0 做 `w @ H`，并重新搬入供 `q @ H` 使用。AIV 等待这轮 AIC 从 FIX 发出的 `kFlagD` 后才上传下一份状态。 |
+| `l1Vn_`、`l1Vg_`，偏移 `0x28000`、`0x2a000` | 每个 NZ 分形内，两个 AIV 分别写 16 行，各占 `0x200` 字节，搬运步长跳过另一半。 | MTE3 通过 `kFlagV` 发布两份值。AIC 等待两个 AIV 的事件后，把 `l1Vg_` 和 `l1Vn_` 搬入 L0，分别完成状态增量和输出累加。下一轮的 `kFlagP` 由 AIC 在这些读取完成后发布，AIV 等到它才写下一份值。 |
+
+固定长度和打包变长循环均遵循这两组依赖。对于 `state_v_first` 和 `out_h` 同时启用的路径，`ApplyDGeneral` 还会在 `FlushH` 之后发布下一份状态的两个事件。
+
+如果调试日志中的两次写来自同一 AIV、同一 MTE3 指令和同一地址，并归入上述循环复用，则根据生产与消费的顺序，可判断这组 `Potential WAW` 为保守告警。其他地址、访问指令、管道或同步告警仍需按实际调用栈分析。
