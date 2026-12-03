@@ -404,11 +404,37 @@ def run_all_cases(dtype):
     return results
 
 
+def test_fixed_layout_rejects_varlen_metadata():
+    """Unaligned sequence starts must not be treated as a single dense sequence."""
+    cu_seqlens = [0, 61, 119, 166]
+    chunk_indices = [0, 0, 1, 0, 2, 0]
+    metadata_cases = (
+        (cu_seqlens, chunk_indices, "expected both null for layout"),
+        (cu_seqlens, None, "expected both present or both null"),
+        (None, chunk_indices, "expected both present or both null"),
+    )
+    x = torch.zeros((1, 166, 2, 64), device="npu", dtype=torch.float16)
+    for layout, data in (("bsnd", x), ("bnsd", x.transpose(1, 2).contiguous())):
+        for offsets, indices, expected in metadata_cases:
+            try:
+                ascendc_ops.npu_solve_tri(
+                    data, cu_seqlens=offsets, chunk_indices=indices, layout=layout
+                )
+            except RuntimeError as error:
+                message = str(error)
+                if "161002" not in message or expected not in message:
+                    raise AssertionError(f"{layout} reported an unrelated error") from error
+            else:
+                raise AssertionError(f"{layout} accepted variable-length metadata")
+    print("PASS BSND/BNSD reject variable-length metadata")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("SolveTri NPU Test (ascend950, fla_npu.ops.ascendc) — fp16 + bf16")
     print("=" * 60)
 
+    test_fixed_layout_rejects_varlen_metadata()
     results = []
     # 每条用例分别以 fp16 与 bf16 输入各跑一遍
     for dtype in (torch.float16, torch.bfloat16):

@@ -133,10 +133,40 @@ aclnnStatus InvalidArgument(const char *name, const std::string &reason)
      return ACLNN_SUCCESS;
  }
 
+static bool IsDenseLayout(const std::string &layout)
+{
+    return layout == "bsnd" || layout == "bnsd" || layout == "bhtd";
+}
+
+static aclnnStatus CheckMetadataPresence(const SolveTriParams &params, const std::string &layout, bool isDenseLayout)
+{
+    const bool hasCuSeqlens = params.cuSeqlens != nullptr;
+    const bool hasChunkIndices = params.chunkIndices != nullptr;
+    if (hasCuSeqlens != hasChunkIndices) {
+        return InvalidArgument("cu_seqlens,chunk_indices", std::string("actual cu_seqlens=") +
+            (hasCuSeqlens ? "present" : "null") + ", chunk_indices=" +
+            (hasChunkIndices ? "present" : "null") + "; expected both present or both null");
+    }
+    if (isDenseLayout && hasCuSeqlens) {
+        return InvalidArgument("cu_seqlens,chunk_indices", "actual=present; expected both null for layout " + layout);
+    }
+    if (!isDenseLayout && !hasCuSeqlens) {
+        return InvalidArgument("cu_seqlens,chunk_indices",
+                               "actual=both null; expected both present for layout " + layout);
+    }
+    return ACLNN_SUCCESS;
+}
+
  static aclnnStatus CheckParams(SolveTriParams params, bool isA2A3)
  {
+     const std::string layout = params.layout == nullptr ? "bsnd" : params.layout;
+     const bool isDenseLayout = IsDenseLayout(layout);
      if (!isA2A3) {
-         return CheckNotNull(params);
+         const auto status = CheckNotNull(params);
+         if (status != ACLNN_SUCCESS || !isDenseLayout) {
+             return status;
+         }
+         return CheckMetadataPresence(params, layout, isDenseLayout);
      }
      if (params.x == nullptr) {
          InvalidArgument("x", "actual=nullptr; expected a non-null tensor");
@@ -169,8 +199,6 @@ aclnnStatus InvalidArgument(const char *name, const std::string &reason)
     if (chunkSize != 16 && chunkSize != 32 && chunkSize != 64 && chunkSize != 128) {
         return InvalidValue("x.chunkSize", std::to_string(chunkSize), "16, 32, 64, or 128");
     }
-    const std::string layout = params.layout == nullptr ? "bsnd" : params.layout;
-    const bool isDenseLayout = layout == "bsnd" || layout == "bnsd" || layout == "bhtd";
     const bool isVarlenLayout = layout == "tnd" || layout == "ntd";
     if (!isDenseLayout && !isVarlenLayout) {
         return InvalidFormat("layout", layout, "bsnd, bnsd, bhtd, tnd, or ntd");
@@ -185,19 +213,9 @@ aclnnStatus InvalidArgument(const char *name, const std::string &reason)
                                    "; expected positive batch, head, and token dimensions");
         }
     }
-    if ((params.cuSeqlens != nullptr) != (params.chunkIndices != nullptr)) {
-        return InvalidArgument("cu_seqlens,chunk_indices", std::string("actual cu_seqlens=") +
-            (params.cuSeqlens ? "present" : "null") + ", chunk_indices=" +
-            (params.chunkIndices ? "present" : "null") + "; expected both present or both null");
-    }
-    if (isDenseLayout) {
-        if (params.cuSeqlens != nullptr) {
-            return InvalidArgument("cu_seqlens,chunk_indices", "actual=present; expected both null for layout " + layout);
-        }
-        return ACLNN_SUCCESS;
-    }
-    if (params.cuSeqlens == nullptr) {
-        return InvalidArgument("cu_seqlens,chunk_indices", "actual=both null; expected both present for layout " + layout);
+    const auto metadataStatus = CheckMetadataPresence(params, layout, isDenseLayout);
+    if (metadataStatus != ACLNN_SUCCESS || isDenseLayout) {
+        return metadataStatus;
     }
     if (params.cuSeqlens->Size() < 2) {
         return InvalidArgument("cu_seqlens",
