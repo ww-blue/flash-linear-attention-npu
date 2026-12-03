@@ -61,3 +61,5 @@ atk node --name npu_dut --backend npu --devices 0 \
 固定长度和打包变长循环均遵循这两组依赖。对于 `state_v_first` 和 `out_h` 同时启用的路径，`ApplyDGeneral` 还会在 `FlushH` 之后发布下一份状态的两个事件。
 
 如果调试日志中的两次写来自同一 AIV、同一 MTE3 指令和同一地址，并归入上述循环复用，则根据生产与消费的顺序，可判断这组 `Potential WAW` 为保守告警。其他地址、访问指令、管道或同步告警仍需按实际调用栈分析。
+
+在 Ascend 950PR / CANN 9.2.0 上，BNSD 的 `T=8192/8200` 和 BSND 的 `T=8192` 定向复测均完成算子执行，并再次将长序列的 WAW 定位到上述搬运。BSND 使用 `racecheck` 单独检查 block 0。组合检查另外报告了 flag 诊断，BSND 组合检查在超时前未完成。
