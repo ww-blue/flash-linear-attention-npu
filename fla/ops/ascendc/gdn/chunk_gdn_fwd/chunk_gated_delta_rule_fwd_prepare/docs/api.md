@@ -102,7 +102,7 @@ IR attr 里还有 `use_qk_l2norm` / `use_gate_in_kernel` / `use_beta_sigmoid`，
 - `v` 为 `[B, HV, T, V]`，与 `q` 的 `B`、`T` 一致。
 - `g`、`beta`、`gOut`、`betaEff` 为 `[B, HV, T]`。
 - `wOut` 为 `[B, HV, T, K]`；`aOut` 为 `[B, HV, T, chunkSize]`。
-- **GVA**：`HV % HK == 0` 且 `HV/HK ∈ {1,2,3,4}`。任务按 HV 计数，K 头 `hk = hv / (HV/HK)` 复用。
+- **GVA**：`HV % HK == 0` 且 `1 ≤ HV/HK ≤ 16`。任务按 HV 计数，K 头 `hk = hv / (HV/HK)` 复用。
 - `K = 128`，`V ∈ {128, 256}`，`chunkSize = 64`。
 - `q/k/v` 当前仅 `BFLOAT16`。按注册的 dtype 组合，`g`、`beta` 和已提供的 `a_log`、`dt_bias` 统一使用 FP32 或 BF16。
 - 变长：`cuSeqlens` 与 `chunkIndices` 成对，且 `B = 1`。
@@ -141,3 +141,14 @@ numChunks = len(chunk_indices) / 2
 ```
 
 Python 未传 `chunk_indices` 时，按 `cu_seqlens` 以 sequence-major 自动生成。
+
+## ACLNN 返回状态
+
+| 状态 | 含义 |
+| --- | --- |
+| `ACLNN_SUCCESS` | 已得到 workspace 大小和执行器，或已成功提交执行。 |
+| `ACLNN_ERR_PARAM_NULLPTR` | 必选输入、输出描述符或执行器相关指针为空。 |
+| `ACLNN_ERR_PARAM_INVALID` | 输入的形状、dtype、属性或可选参数组合违反契约。 |
+| 其他状态 | 执行器创建、内部张量或调度失败。 |
+
+调用失败后通过 `aclGetRecentErrMsg()` 读取具体参数、实际值和约束。Python 入口会抛出异常。
