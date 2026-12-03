@@ -23,7 +23,7 @@
  #include "opdev/make_op_executor.h"
  #include "opdev/platform.h"
  #include "opdev/tensor_view_utils.h"
- 
+
  using namespace op;
 
 namespace {
@@ -107,11 +107,11 @@ aclnnStatus InvalidArgument(const char *name, const std::string &reason)
     return ACLNN_ERR_PARAM_INVALID;
 }
 }
- 
+
  #ifdef __cplusplus
  extern "C" {
  #endif
- 
+
  struct SolveTriParams {
      const aclTensor *x = nullptr;
      const aclIntArray *cuSeqlens = nullptr;
@@ -119,7 +119,7 @@ aclnnStatus InvalidArgument(const char *name, const std::string &reason)
      const char *layout = "bsnd";
      const aclTensor *xOut = nullptr;
  };
- 
+
  static aclnnStatus CheckNotNull(SolveTriParams params)
  {
      if (params.x == nullptr) {
@@ -274,18 +274,18 @@ aclnnStatus InvalidArgument(const char *name, const std::string &reason)
     }
      return ACLNN_SUCCESS;
  }
- 
+
 static aclnnStatus DataContiguous(const aclTensor *&tensor, aclOpExecutor *executor)
 {
     tensor = l0op::Contiguous(tensor, executor);
     return tensor == nullptr ? ACLNN_ERR_INNER_NULLPTR : ACLNN_SUCCESS;
 }
- 
+
 static aclnnStatus ParamsDataContiguous(SolveTriParams &params, aclOpExecutor *executorPtr)
 {
     return DataContiguous(params.x, executorPtr);
 }
- 
+
  aclnnStatus aclnnSolveTriGetWorkspaceSize(
      const aclTensor *x,
      const aclIntArray *cuSeqlens,
@@ -308,9 +308,9 @@ static aclnnStatus ParamsDataContiguous(SolveTriParams &params, aclOpExecutor *e
              return ACLNN_ERR_PARAM_NULLPTR;
          }
      }
- 
+
      L2_DFX_PHASE_1(aclnnSolveTri, DFX_IN(x, cuSeqlens, chunkIndices, layout), DFX_OUT(xOut));
- 
+
      auto uniqueExecutor = CREATE_EXECUTOR();
      if (uniqueExecutor.get() == nullptr) {
          OP_LOGE_FOR_INVALID_ARGUMENT_WITH_REASON(
@@ -319,19 +319,19 @@ static aclnnStatus ParamsDataContiguous(SolveTriParams &params, aclOpExecutor *e
          return ACLNN_ERR_INNER_CREATE_EXECUTOR;
      }
      auto executorPtr = uniqueExecutor.get();
- 
+
      auto ret = CheckParams(params, isA2A3);
      if (!(ret == ACLNN_SUCCESS)) {
         return ret;
     }
- 
+
      if (!(ParamsDataContiguous(params, executorPtr) == ACLNN_SUCCESS)) {
         OP_LOGE_FOR_INVALID_ARGUMENT_WITH_REASON(
             OP_NAME, "x",
             "input tensor contiguous conversion failed");
         return ACLNN_ERR_INNER_NULLPTR;
     }
- 
+
      auto result = l0op::SolveTri(params.x, params.cuSeqlens, params.chunkIndices,
                                    params.layout, params.xOut, executorPtr);
      if (!(result != nullptr)) {
@@ -340,7 +340,7 @@ static aclnnStatus ParamsDataContiguous(SolveTriParams &params, aclOpExecutor *e
             "L0 interface execution failed");
         return ACLNN_ERR_INNER_NULLPTR;
     }
- 
+
      auto viewCopyResult = l0op::ViewCopy(result, params.xOut, executorPtr);
      if (!(viewCopyResult != nullptr)) {
          OP_LOGE_FOR_INVALID_ARGUMENT_WITH_REASON(
@@ -348,12 +348,12 @@ static aclnnStatus ParamsDataContiguous(SolveTriParams &params, aclOpExecutor *e
              "output tensor conversion failed");
          return ACLNN_ERR_INNER_NULLPTR;
      }
- 
+
      *workspaceSize = uniqueExecutor->GetWorkspaceSize();
      uniqueExecutor.ReleaseTo(executor);
      return ACLNN_SUCCESS;
  }
- 
+
  aclnnStatus aclnnSolveTri(void *workspace, uint64_t workspaceSize, aclOpExecutor *executor, aclrtStream stream)
  {
      L2_DFX_PHASE_2(aclnnSolveTri);
@@ -366,7 +366,7 @@ static aclnnStatus ParamsDataContiguous(SolveTriParams &params, aclOpExecutor *e
          }
      return ACLNN_SUCCESS;
  }
- 
+
  #ifdef __cplusplus
  }
  #endif
