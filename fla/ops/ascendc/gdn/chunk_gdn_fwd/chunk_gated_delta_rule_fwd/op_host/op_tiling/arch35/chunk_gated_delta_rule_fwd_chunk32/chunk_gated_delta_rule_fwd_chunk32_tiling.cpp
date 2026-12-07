@@ -43,6 +43,9 @@ constexpr size_t ATTR_ALLOW_NEG_EIGVAL = 8;
 constexpr size_t ATTR_IS_OUT_L2NORM = 9;
 constexpr size_t ATTR_OUTPUT_H = 10;
 constexpr size_t ATTR_OUTPUT_BETA_EFF = 11;
+constexpr size_t ATTR_USE_QK_L2NORM = 12;
+constexpr size_t ATTR_USE_BETA_SIGMOID = 13;
+constexpr size_t ATTR_USE_EXP2 = 14;
 
 constexpr int64_t CHUNK_SIZE = 32;
 constexpr int64_t HEAD_DIM = 128;
@@ -397,6 +400,24 @@ ge::graphStatus TilingForChunkGatedDeltaRuleFwdChunk32(gert::TilingContext *cont
     tiling->stateVFirst = stateVFirst != nullptr && *stateVFirst ? 1U : 0U;
     const bool *allowNeg = context->GetAttrs()->GetAttrPointer<bool>(ATTR_ALLOW_NEG_EIGVAL);
     tiling->allowNegEigval = allowNeg != nullptr && *allowNeg ? 1U : 0U;
+    const bool *useQkL2norm = context->GetAttrs()->GetAttrPointer<bool>(ATTR_USE_QK_L2NORM);
+    const bool *useBetaSigmoid = context->GetAttrs()->GetAttrPointer<bool>(ATTR_USE_BETA_SIGMOID);
+    const bool *useExp2 = context->GetAttrs()->GetAttrPointer<bool>(ATTR_USE_EXP2);
+    tiling->useQkL2norm = useQkL2norm == nullptr || *useQkL2norm;
+    tiling->useBetaSigmoid = useBetaSigmoid == nullptr || *useBetaSigmoid;
+    tiling->useExp2 = useExp2 != nullptr && *useExp2;
+    if (exportL2 && !tiling->useQkL2norm) {
+        OP_LOGE_FOR_INVALID_VALUES_WITH_REASON(
+            OP_NAME, "is_out_l2norm,use_qk_l2norm", "is_out_l2norm=true,use_qk_l2norm=false",
+            "chunkSize=32 requires use_qk_l2norm=true when exporting L2 outputs");
+        return ge::GRAPH_FAILED;
+    }
+    if (tiling->allowNegEigval && !tiling->useBetaSigmoid) {
+        OP_LOGE_FOR_INVALID_VALUES_WITH_REASON(
+            OP_NAME, "allow_neg_eigval,use_beta_sigmoid", "allow_neg_eigval=true,use_beta_sigmoid=false",
+            "chunkSize=32 requires use_beta_sigmoid=true when allow_neg_eigval=true");
+        return ge::GRAPH_FAILED;
+    }
     // stateBatch is the physical batch for fixed length and the logical sequence
     // count for packed input. All layouts use one task per sequence and value head.
     const uint64_t taskCount = static_cast<uint64_t>(stateBatch) * static_cast<uint64_t>(valueHeads);

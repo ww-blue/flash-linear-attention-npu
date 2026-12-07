@@ -27,7 +27,7 @@ atk case -f chunk_gated_delta_rule_fwd_chunk32.yaml \
 
 执行器是 `executor_chunk_gated_delta_rule_fwd_chunk32.py`。NPU 侧是 DUT，CPU 侧只认 `mixed_tolerance_bm`。
 
-十元组里，`disable_recompute=false` 时 g_cumsum、A、q_hat、k_hat 和两个 rstd 是 None。`true` 时这几项都导出。`beta_eff` 在 chunkSize=32 上总会导出。h 只看 `out_h`。
+十元组里，`disable_recompute=false` 时 g_cumsum、A、q_hat、k_hat 和两个 rstd 是 None。`true` 时这几项都导出。现有 ATK 用例始终开启核内 sigmoid，因此会导出 `beta_eff`。h 只看 `out_h`。
 
 ## 环境变量
 

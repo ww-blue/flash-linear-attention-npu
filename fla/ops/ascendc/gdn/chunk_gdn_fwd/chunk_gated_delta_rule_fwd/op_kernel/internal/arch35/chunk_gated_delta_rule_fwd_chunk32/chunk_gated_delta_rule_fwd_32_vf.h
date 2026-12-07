@@ -310,6 +310,58 @@ __aicore__ inline void L2NormQAndQexpExportVF(LocalTensor<bfloat16_t> &q, LocalT
 #undef GDN32_L2_REDUCE
 
 
+template <bool ApplyBeta>
+__aicore__ inline void PackQkWithGateVF(LocalTensor<bfloat16_t> &input, LocalTensor<bfloat16_t> &nz,
+                                         LocalTensor<bfloat16_t> &gatedNz, LocalTensor<float> &eg,
+                                         LocalTensor<float> &beta)
+{
+    auto *src = reinterpret_cast<__ubuf__ bfloat16_t *>(input.GetPhyAddr());
+    auto *dst = reinterpret_cast<__ubuf__ bfloat16_t *>(nz.GetPhyAddr());
+    auto *gated = reinterpret_cast<__ubuf__ bfloat16_t *>(gatedNz.GetPhyAddr());
+    auto *gate = reinterpret_cast<__ubuf__ float *>(eg.GetPhyAddr());
+    auto *b = reinterpret_cast<__ubuf__ float *>(beta.GetPhyAddr());
+    __VEC_SCOPE__
+    {
+        MaskReg floatMask = CreateMask<float, MaskPattern::ALL>();
+        MaskReg bf16Mask = CreateMask<uint16_t, MaskPattern::ALL>();
+        uint32_t cols = kDim;
+        MaskReg rowMask = UpdateMask<bfloat16_t>(cols);
+        for (uint16_t row = 0; row < kBt; ++row) {
+            RegTensor<bfloat16_t> raw;
+            RegTensor<float> even, odd, factor;
+            LoadAlign(raw, src + row * kDim);
+            StoreAlign<bfloat16_t, DataCopyMode::DATA_BLOCK_COPY>(
+                dst + row * 16, raw, static_cast<uint32_t>(kNzBlkStride), rowMask);
+            LoadAlign<float, LoadDist::DIST_BRC_B32>(factor, gate + row);
+            if constexpr (ApplyBeta) {
+                RegTensor<float> betaRow;
+                LoadAlign<float, LoadDist::DIST_BRC_B32>(betaRow, b + row);
+                Mul(factor, betaRow, factor, floatMask);
+                Muls(factor, factor, -1.0f, floatMask);
+            }
+            Cast<float, bfloat16_t, kCastB162B32>(even, raw, bf16Mask);
+            Cast<float, bfloat16_t, kCastB162B32Hi>(odd, raw, bf16Mask);
+            Mul(even, even, factor, floatMask);
+            Mul(odd, odd, factor, floatMask);
+            StoreNzEvenOdd(gated, row, even, odd, bf16Mask, rowMask);
+        }
+    }
+}
+
+__aicore__ inline void LoadBetaVF(LocalTensor<bfloat16_t> &beta, LocalTensor<float> &betaOut)
+{
+    auto *src = reinterpret_cast<__ubuf__ bfloat16_t *>(beta.GetPhyAddr());
+    auto *dst = reinterpret_cast<__ubuf__ float *>(betaOut.GetPhyAddr());
+    __VEC_SCOPE__
+    {
+        uint32_t rows = kBt;
+        MaskReg mask = UpdateMask<float>(rows);
+        RegTensor<float> x;
+        LoadCastBf16(src, x, mask);
+        StoreAlign(dst, x, mask);
+    }
+}
+
 template <bool ScaleByTwo>
 __aicore__ inline void BetaSigmoidVF(LocalTensor<bfloat16_t> &beta, LocalTensor<float> &betaOut)
 {
@@ -371,17 +423,17 @@ __aicore__ inline void GenAuxMatrixVF(LocalTensor<uint32_t> &shiftIdx, LocalTens
     }
 }
 
-// g_cumsum stays in natural units (useExp2=false).
 // eg[0:32] = exp(prefix), eg[32:64] = 1/exp(prefix), eg[64:96] = prefix.
 // eg[96] is the count of lanes outside [-80, 80]. Zero keeps the multiply
 // exp(i) * (1/exp(j)). A nonzero count uses exp(prefix_i - prefix_j).
-// kKeepG writes the natural prefix back to g only when g_cumsum is exported.
+// Only the exported cumsum uses log2 units for use_exp2. Internally,
+// exp(natural_prefix) is equivalent to exp2(natural_prefix * log2(e)).
 constexpr float kPrefixSafe = 80.0f;
 constexpr uint32_t kEgPrefix = 64;
 constexpr uint32_t kEgUnsafe = 96;
 
-template <bool kKeepG>
-__aicore__ inline void CumsumExp2VF(LocalTensor<float> &g, LocalTensor<float> &eg,
+template <bool kKeepG, bool kUseExp2 = false>
+__aicore__ inline void CumsumGateVF(LocalTensor<float> &g, LocalTensor<float> &eg,
                                     LocalTensor<uint32_t> &shiftIdx)
 {
     __ubuf__ float *gAddr = (__ubuf__ float *)g.GetPhyAddr();
@@ -423,9 +475,14 @@ __aicore__ inline void CumsumExp2VF(LocalTensor<float> &g, LocalTensor<float> &e
         MaskReg lane0 = CreateMask<float, MaskPattern::VL1>();
         StoreAlign(egAddr + kEgUnsafe, unsafe, lane0);
         StoreAlign(egAddr + kEgPrefix, v, pregN);
-        // Natural chunk-local cumsum stays in g only when g_cumsum is exported.
         if constexpr (kKeepG) {
-            StoreAlign(gAddr, v, pregN);
+            if constexpr (kUseExp2) {
+                RegTensor<float> log2Prefix;
+                Muls(log2Prefix, v, 1.4426950216f, pregN);
+                StoreAlign(gAddr, log2Prefix, pregN);
+            } else {
+                StoreAlign(gAddr, v, pregN);
+            }
         }
         Exp(v, v, pregN);
         StoreAlign(egAddr, v, pregN);

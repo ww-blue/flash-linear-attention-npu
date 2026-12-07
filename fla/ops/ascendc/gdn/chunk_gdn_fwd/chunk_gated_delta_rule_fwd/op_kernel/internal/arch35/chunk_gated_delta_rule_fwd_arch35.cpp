@@ -486,7 +486,8 @@ extern "C" __global__ __aicore__ void chunk_gated_delta_rule_fwd(
         GET_TILING_DATA_WITH_STRUCT(
             ChunkGatedDeltaRuleFwd32TilingData, chunk32Tiling, tiling);
         const bool fastInfer = chunk32Tiling.stateVFirst == 0 && chunk32Tiling.allowNegEigval == 0 &&
-                               (chunk32Tiling.seqNum & 0xf0000000u) == 0;
+                               (chunk32Tiling.seqNum & 0xf0000000u) == 0 &&
+                               chunk32Tiling.useQkL2norm != 0 && chunk32Tiling.useBetaSigmoid != 0;
         if (fastInfer) {
             GdnFwd32::Kernel<true> op;
             op.Init(q, k, v, raw_g, a_storage, initial_state, cu_seqlens,

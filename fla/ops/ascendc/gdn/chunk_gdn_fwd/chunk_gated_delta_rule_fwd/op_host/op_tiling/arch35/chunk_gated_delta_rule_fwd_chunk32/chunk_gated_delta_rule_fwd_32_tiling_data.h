@@ -26,6 +26,9 @@ struct ChunkGatedDeltaRuleFwd32TilingData {
     // 1: write q_hat, k_hat and both rstd. 0 is the inference launch.
     uint32_t isOutL2norm;
     // The header is followed by uint16_t offsets [coreNum + 1] and task IDs.
+    uint32_t useQkL2norm;
+    uint32_t useBetaSigmoid;
+    uint32_t useExp2;
     uint32_t hasWeightedTasks;
 };
 

@@ -118,6 +118,9 @@ public:
         keyHeadNum_ = tilingData.HK == 0 ? tilingData.HV : tilingData.HK;
         seqLen_ = tilingData.T;
         scale_ = tilingData.scale;
+        useQkL2norm_ = tilingData.useQkL2norm != 0;
+        useBetaSigmoid_ = tilingData.useBetaSigmoid != 0;
+        useExp2_ = tilingData.useExp2 != 0;
         hasInitial_ = tilingData.hasInitial;
         initialFp32_ = tilingData.initialFp32;
         finalFp32_ = tilingData.finalFp32;
@@ -377,9 +380,11 @@ private:
     __aicore__ inline void RunCumsum(LocalTensor<float> &g, LocalTensor<float> &eg)
     {
         if constexpr (kFastInfer) {
-            CumsumExp2VF<false>(g, eg, ubSh_);
+            CumsumGateVF<false>(g, eg, ubSh_);
+        } else if (outGA_ && useExp2_) {
+            CumsumGateVF<true, true>(g, eg, ubSh_);
         } else {
-            CumsumExp2VF<true>(g, eg, ubSh_);
+            CumsumGateVF<true>(g, eg, ubSh_);
         }
     }
 
@@ -551,6 +556,8 @@ private:
         }
         if constexpr (kFastInfer) {
             BetaSigmoidVF<false>(ubBeta_, ubBe_);
+        } else if (!useBetaSigmoid_) {
+            LoadBetaVF(ubBeta_, ubBe_);
         } else if (allowNegEigval_ != 0) {
             BetaSigmoidVF<true>(ubBeta_, ubBe_);
         } else {
@@ -559,6 +566,8 @@ private:
         RunCumsum(ubG_, ubEg_);
         if constexpr (kFastInfer) {
             L2NormKAndKbgVF(ubK_, ubKnz_, ubKbg_, ubBe_, ubEg_);
+        } else if (!useQkL2norm_) {
+            PackQkWithGateVF<true>(ubK_, ubKnz_, ubKbg_, ubEg_, ubBe_);
         } else if (outL2_ != 0 && KeyOwner()) {
             L2NormKAndKbgExportVF(ubK_, ubKnz_, ubKbg_, ubBe_, ubEg_, kRstdUb_);
         } else {
@@ -580,7 +589,7 @@ private:
             if (outGA_ != 0) {
                 const uint32_t rows = ChunkRows(chunk);
                 const int64_t token = vTokenBase_ + static_cast<int64_t>(chunk) * kBt;
-                // ubG_ holds the natural cumsum after CumsumExp2VF. The q-hat store
+                // ubG_ holds the exported cumsum after CumsumGateVF. The q-hat store
                 // later sets MTE3_MTE2(5) when this AIV also exports L2. Otherwise
                 // the next PrepareLoad must wait for this 32-wide copy itself.
                 CopyUbToGmCount(gCumsumGm_, ubG_, token, rows);
@@ -605,6 +614,8 @@ private:
     {
         if constexpr (kFastInfer) {
             L2NormQAndQexpVF(ubQ_, ubQnz_, ubQexp_, ubEg_);
+        } else if (!useQkL2norm_) {
+            PackQkWithGateVF<false>(ubQ_, ubQnz_, ubQexp_, ubEg_, ubBe_);
         } else if (outL2_ != 0 && KeyOwner()) {
             L2NormQAndQexpExportVF(ubQ_, ubQnz_, ubQexp_, ubEg_, qRstdUb_);
         } else {
@@ -1734,6 +1745,9 @@ private:
     uint32_t allowNegEigval_ = 0;
     uint32_t nzArmed_ = 0;
     float scale_ = 0.f;
+    bool useQkL2norm_ = true;
+    bool useBetaSigmoid_ = true;
+    bool useExp2_ = false;
     bool hasWork_ = false;
     bool hasWeightedTasks_ = false;
     uint32_t weightedTaskBegin_ = 0;

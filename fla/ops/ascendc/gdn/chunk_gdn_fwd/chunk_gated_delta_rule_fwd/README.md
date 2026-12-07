@@ -71,8 +71,7 @@ Python 稳定入口固定返回
 `(o, final_state, g_cumsum, A, beta_eff, h, q_hat, k_hat, q_rstd, k_rstd)` 十元组。
 `disable_recompute` 同时决定 g_cumsum、A 和 q_hat、k_hat、两个 rstd。为 `false` 时这六项为 None。
 为 `true` 且核内做了 L2 时，q_hat/k_hat 是新分配的归一化结果，shape/layout/dtype 与输入一致，
-q_rstd/k_rstd 为 FP32 `[B,Hk,T]`，不随 layout 改变。`chunkSize=64/128` 且 `true`、关闭核内 L2 时，
-q_hat/k_hat 是原始 q/k 的别名，两个 rstd 为 None。`chunkSize=32` 不能关闭核内 L2。
+q_rstd/k_rstd 为 FP32 `[B,Hk,T]`，不随 layout 改变。为 `true` 且关闭核内 L2 时，q_hat/k_hat 是原始 q/k 的别名，两个 rstd 为 None。
 旧六项解包调用需要迁移。rstd 的头数为 Hk，不扩展到 Hv；变长模式使用物理 batch/token 维度。
 `output_final_state`、`use_beta_sigmoid_in_kernel` 和 `return_intermediate_states`
 分别控制 final_state、beta_eff 和 h 是否为 None，这三项不看 `disable_recompute`。
@@ -93,8 +92,8 @@ Python 接受 `a_log=None, dt_bias=None` 预留参数；当前仅支持
 | `scale` | 通常为 `K**-0.5` | Query 缩放因子 |
 | `chunkSize` | `32`、`64`、`128` | 分块大小 |
 | `useExp2` | 三段式路径支持：A5 为 `true/false`，A2/A3 仅 `false`（`true` 报错） | 只控制门控累计和后续状态、输出阶段使用 `exp2` 或 `exp`，三个小算子均按新路径规格选择优化实现 |
-| `useQkL2norm` | 三段式路径支持 `true/false`（A2/A3 与 A5） | true 时由 prepare 生成归一化 Q/K；false 时 H/O 直接使用输入 Q/K。`chunkSize=32` 必须为 true |
-| `isOutL2norm` | 算子定义缺省 `false`；公开入口不单独暴露 | `chunkSize=32` 是否把 L2 结果写出，由 `disable_recompute` 决定。`true` 时写出 q_hat、k_hat 和两个 rstd |
+| `useQkL2norm` | 三段式路径支持 `true/false`（A2/A3 与 A5） | true 时由 prepare 生成归一化 Q/K；false 时 H/O 直接使用输入 Q/K。`chunkSize=32` 也支持这两个取值 |
+| `isOutL2norm` | 算子定义缺省 `false`；公开入口不单独暴露 | `chunkSize=32` 在 `disable_recompute=true` 且启用核内 L2 时写出 q_hat、k_hat 和两个 rstd |
 | `allowNegEigval` | 三段式路径支持（A2/A3 与 A5） | 为 true 时必须提供 `betaEffOutOptional` |
 | `stateVFirst` | 三段式路径支持 `true/false`（A2/A3 与 A5） | 控制初始状态、分块状态和最终状态的末两维采用 `[V,K]` 或 `[K,V]` |
 
@@ -108,7 +107,7 @@ Python 接受 `a_log=None, dt_bias=None` 预留参数；当前仅支持
 - 原 Phase6 路径支持 FP16、BF16，`K=128`、`V=128/256`、`chunkSize=64/128`。
 - A5 三段式路径支持 `useExp2=true/false`、`useQkL2norm=true/false`、gate-in-kernel（`aLogOptional`/`dtBiasOptional`）、BF16、`K=V=128`、`chunkSize=64`、`Hv/Hk in [1,16]`。
 - A2/A3 三段式路径支持 BF16、`K=V=128`、`chunkSize=64`，变长序列要求无空序列。GVA 需求覆盖整数比例 `1 ≤ Hv/Hk ≤ 16`。路由时按上表的整除条件判断头数比。`useQkL2norm`、gate-in-kernel（`aLogOptional`/`dtBiasOptional`）、beta sigmoid（`betaEffOutOptional`）、`allowNegEigval`（须提供 `betaEffOutOptional`）、`hOutOptional`、`stateVFirst` 均支持；`useExp2` 仅支持 `false`。
-- `chunkSize=32` 仅 A5，走独立融合 kernel。限制为 BF16 的 q/k/v/beta/o、FP32 的 g、`K=V=128`，并且必须 `useExp2=false`、`useQkL2norm=true`、核内 beta sigmoid。`allowNegEigval` 与 `stateVFirst` 均可为 true/false；前者为 true 时使用 `2*sigmoid(beta)`。layout 支持 `BNSD/BSND/NTD/TND`：BSND/TND 的 q/k/v 在 ACLNN 转为 head-major 后进核，g/beta 由 `[B,T,Hv]` 转为 `[B,Hv,T]` 后进核，o 固定 BSND。aLog/dtBias 必须为空。稳定入口仍返回十元组。支持 MHA、GVA（`Hv` 能被 `Hk` 整除）、定长和变长，变长要求物理 `B=1`。初始状态可选，dtype 为 BF16 或 FP32：无初始状态或 FP32 初始状态时最终状态为 FP32，BF16 初始状态时最终状态为 BF16。
+- `chunkSize=32` 仅 A5，走独立融合 kernel。限制为 BF16 的 q/k/v/beta/o、FP32 的 g、`K=V=128`。支持 `useQkL2norm`、核内 beta sigmoid 和 `useExp2` 开关。关闭核内预处理时直接使用传入的 Q/K 或 beta。开启 `useExp2` 时导出的 gate cumsum 使用 log2 单位。`allowNegEigval=true` 要求启用核内 beta sigmoid，此时使用 `2*sigmoid(beta)`。`stateVFirst` 支持 true/false。layout 支持 `BNSD/BSND/NTD/TND`：BSND/TND 的 q/k/v 在 ACLNN 转为 head-major 后进核，g/beta 由 `[B,T,Hv]` 转为 `[B,Hv,T]` 后进核，o 固定 BSND。aLog/dtBias 必须为空。稳定入口仍返回十元组。支持 MHA、GVA（`Hv` 能被 `Hk` 整除）、定长和变长，变长要求物理 `B=1`。初始状态可选，dtype 为 BF16 或 FP32：无初始状态或 FP32 初始状态时最终状态为 FP32，BF16 初始状态时最终状态为 BF16。
 - 支持 MHA、GVA、定长和变长序列。
 - A2/A3 使用 `arch22` 私有实现，A5 使用 `arch35` 私有实现；两套架构代码隔离维护。
 
@@ -116,8 +115,7 @@ Python 接受 `a_log=None, dt_bias=None` 预留参数；当前仅支持
 
 `disable_recompute` 决定是否交出 g_cumsum、A 和 q_hat、k_hat。
 
-- `chunkSize=32` 不能关闭核内 L2。`false` 时 g_cumsum、A、q_hat、k_hat 和两个 rstd 为 None；`true` 时这些都是新分配的张量。
-- `chunkSize=64/128`：`false` 时同样为 None。`true` 时交出 g_cumsum 和 A；`useQkL2norm=true` 时 q_hat、k_hat 和两个 rstd 新分配，`useQkL2norm=false` 时 q_hat、k_hat 是输入 q、k 的别名，两个 rstd 为 None。
+- `false` 时 g_cumsum、A、q_hat、k_hat 和两个 rstd 为 None。`true` 时交出 g_cumsum 和 A；`useQkL2norm=true` 时 q_hat、k_hat 和两个 rstd 新分配，`useQkL2norm=false` 时 q_hat、k_hat 是输入 q、k 的别名，两个 rstd 为 None。
 
 ## 验证
 
@@ -128,7 +126,7 @@ ATK 用例和执行说明位于
 ## 归一化结果导出与反向复用
 
 归一化沿用 prepare 的公式：`rstd = rsqrt(sum(x**2, dim=-1) + 1e-6)`，
-`hat = cast(x * rstd, input_dtype)`。`chunkSize=64/128` 且 `disable_recompute=true`、关闭 `useQkL2norm` 时，hats 与原始输入共享对象及存储。`disable_recompute=false` 时 q_hat、k_hat 和两个 rstd 是 None，不是输入别名。`chunkSize=32` 不能关闭核内归一化，公开 hats 只在 `disable_recompute=true` 时分配。
+`hat = cast(x * rstd, input_dtype)`。`disable_recompute=true` 且关闭 `useQkL2norm` 时，hats 与原始输入共享对象及存储。`disable_recompute=false` 时 q_hat、k_hat 和两个 rstd 均为 None。
 反向传入返回的 hats/rstd 和与前向一致的归一化开关，返回的 dq/dk 对应归一化前的原始输入。
 
 ACLNN 参数数量和顺序不变；关闭归一化时四个可选输出 descriptor 仍为空。
